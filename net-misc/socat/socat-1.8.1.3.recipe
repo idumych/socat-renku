@@ -1,0 +1,67 @@
+SUMMARY="Multipurpose relay for bidirectional data transfer"
+DESCRIPTION="socat establishes two bidirectional byte streams and transfers \
+data between them. Streams can be built from files, pipes, devices, pseudo \
+terminals, UNIX domain sockets, TCP and UDP over IPv4 and IPv6, raw IP, SOCKS \
+and HTTP proxy connections, SSL, and the output of external programs. It is \
+often used as a more capable netcat, as a serial-port or network tunnel, as a \
+forwarder, or as a protocol-level debugging tool.
+
+Not available on Haiku/Renku: TUN/TAP devices, the INTERFACE address (no \
+packet sockets), SCTP, DCCP, UDP-Lite, VSOCK, POSIX message queues, abstract \
+UNIX sockets, network namespaces and tcpwrappers. Everything else is built in."
+HOMEPAGE="http://www.dest-unreach.org/socat/"
+COPYRIGHT="2001-2026 Gerhard Rieger and contributors"
+LICENSE="GNU GPL v2"
+REVISION="1"
+SOURCE_URI="http://www.dest-unreach.org/socat/download/socat-$portVersion.tar.gz"
+CHECKSUM_SHA256="06602ffd591e98c75b3dc1d66f0f19136cc666b0b2d95caad987d6ab2cb28097"
+PATCHES="socat-$portVersion.patch"
+
+ARCHITECTURES="x86_64 arm64"
+
+PROVIDES="
+	socat = $portVersion
+	cmd:socat = $portVersion
+	cmd:socat1 = $portVersion
+	cmd:filan = $portVersion
+	cmd:procan = $portVersion
+	"
+REQUIRES="
+	haiku
+	lib:libcrypto >= 3
+	lib:libreadline >= 8
+	lib:libssl >= 3
+	"
+
+BUILD_REQUIRES="
+	haiku_devel
+	devel:libcrypto >= 3
+	devel:libreadline >= 8
+	devel:libssl >= 3
+	"
+BUILD_PREREQUIRES="
+	cmd:gcc
+	cmd:make
+	"
+
+BUILD()
+{
+	# sockets live in libnetwork, which configure does not look for; without
+	# it every socket feature probe fails silently and the link fails
+	LIBS="-lnetwork" runConfigure ./configure --enable-readline \
+		--mandir=$manDir
+	make $jobArgs
+}
+
+INSTALL()
+{
+	make install
+}
+
+TEST()
+{
+	# FAKEPTY and the pty tests need the O_NOCTTY patch; READLINE fails on
+	# Renku because read() on a non-blocking FIFO with no writer returns
+	# EAGAIN instead of 0 (see the port notes)
+	./test.sh
+}

@@ -1,0 +1,12 @@
+# upstream source, fetched and patched at build time
+/socat-1.8.1.3/
+/.orig-pristine/
+/socat-*.tar.gz
+
+# built packages — published as release assets, not committed
+/*.hpkg
+
+# copies of local tooling, not mine to redistribute
+/tools/haiku-arm64-vm.sh
+/tools/ocr-find.sh
+/tools/qmp-input.py

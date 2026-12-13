@@ -1,0 +1,516 @@
+--- a/sysincludes.h
++++ b/sysincludes.h
+@@ -31,6 +31,12 @@
+ #include <ctype.h>	/* isdigit() */
+ #include <stdio.h>	/* FILE */
+ #include <errno.h>	/* errno */
++/* Haikus tty driver reports EBADF, not EIO, when the pty slave side is gone. */
++#ifdef __HAIKU__
++#define XIO_PTY_EOF_ERRNO(e) ((e) == EIO || (e) == EBADF)
++#else
++#define XIO_PTY_EOF_ERRNO(e) ((e) == EIO)
++#endif
+ #if HAVE_SYSLOG_H
+ #include <syslog.h>	/* openlog(), syslog(), closelog() */
+ #endif
+@@ -83,6 +89,13 @@
+ #if HAVE_FCNTL_H
+ #include <fcntl.h>	/* open(), O_RDWR */
+ #endif
++/* Haiku numbers the fcntl commands as bit flags, not consecutively, so the
++   F_GET* command cannot be derived as F_SET*-1. */
++#ifdef __HAIKU__
++#define XIO_FCNTL_GET(set) ((set)>>1)
++#else
++#define XIO_FCNTL_GET(set) ((set)-1)
++#endif
+ #if HAVE_NETDB_H && (_WITH_IP4 || _WITH_IP6)
+ #include <netdb.h>	/* struct hostent, gethostbyname() */
+ #endif
+@@ -95,6 +108,10 @@
+ #if HAVE_SYS_SELECT_H
+ #include <sys/select.h>	/* select(), fdset on AIX 4.1 */
+ #endif
++#if defined(__HAIKU__) && !HAVE_FDS_BITS
++#define fds_bits bits	/* Haiku names the fd_set word differently */
++#define HAVE_FDS_BITS 1
++#endif
+ #if HAVE_SYS_FILE_H
+ #include <sys/file.h>	/* LOCK_EX, on AIX directly included */
+ #endif
+@@ -165,6 +182,13 @@
+ #if HAVE_TERMIOS_H && _WITH_TERMIOS
+ #include <termios.h>
+ #endif
++/* Haiku interleaves c_ispeed/c_ospeed between the four flag words, so the
++   word index used by the termios options is not a plain tcflag_t index. */
++#ifdef __HAIKU__
++#define XIO_FLAGWORD(w) (2*(w))
++#else
++#define XIO_FLAGWORD(w) (w)
++#endif
+ #if HAVE_SYS_UTSNAME_H
+ #include <sys/utsname.h>	/* uname(), struct utsname */
+ #endif
+--- a/fdname.c
++++ b/fdname.c
+@@ -212,7 +212,9 @@
+    case SOCK_DGRAM:     strncpy(typename,  "dgram",     typenamemax); break;
+    case SOCK_SEQPACKET: strncpy(typename,  "seqpacket", typenamemax); break;
+    case SOCK_RAW:       strncpy(typename,  "raw",       typenamemax); break;
++#ifdef SOCK_RDM
+    case SOCK_RDM:       strncpy(typename,  "rdm",       typenamemax); break;
++#endif
+ #ifdef SOCK_PACKET
+    case SOCK_PACKET:    strncpy(typename,  "packet",    typenamemax); break;
+ #endif
+--- a/sycls.c
++++ b/sycls.c
+@@ -858,14 +858,14 @@
+ #if WITH_SYCLS
+ #if HAVE_FDS_BITS
+    Debug7("select(%d, &0x%lx, &0x%lx, &0x%lx, %s%lu."F_tv_usec")",
+-	  n, readfds?readfds->fds_bits[0]:0, writefds?writefds->fds_bits[0]:0,
+-	  exceptfds?exceptfds->fds_bits[0]:0,
++	  n, (unsigned long)(readfds?readfds->fds_bits[0]:0), (unsigned long)(writefds?writefds->fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->fds_bits[0]:0),
+ 	  timeout?"&":"NULL/", timeout?timeout->tv_sec:0,
+ 	  timeout?timeout->tv_usec:0);
+ #else
+    Debug7("select(%d, &0x%lx, &0x%lx, &0x%lx, %s%lu.%06u)",
+-	  n, readfds?readfds->__fds_bits[0]:0, writefds?writefds->__fds_bits[0]:0,
+-	  exceptfds?exceptfds->__fds_bits[0]:0,
++	  n, (unsigned long)(readfds?readfds->__fds_bits[0]:0), (unsigned long)(writefds?writefds->__fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->__fds_bits[0]:0),
+ 	  timeout?"&":"NULL/", timeout?timeout->tv_sec:0,
+ 	  timeout?timeout->tv_usec:0);
+ #endif
+@@ -876,14 +876,14 @@
+ #if WITH_SYCLS
+ #if HAVE_FDS_BITS
+    Debug7("select -> (, 0x%lx, 0x%lx, 0x%lx, %s%lu."F_tv_usec"), %d",
+-	  readfds?readfds->fds_bits[0]:0, writefds?writefds->fds_bits[0]:0,
+-	  exceptfds?exceptfds->fds_bits[0]:0,
++	  (unsigned long)(readfds?readfds->fds_bits[0]:0), (unsigned long)(writefds?writefds->fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->fds_bits[0]:0),
+ 	  timeout?"&":"NULL/", timeout?timeout->tv_sec:0,
+ 	  timeout?timeout->tv_usec:0, result);
+ #else
+    Debug7("select -> (, 0x%lx, 0x%lx, 0x%lx, %s%lu.%06u), %d",
+-	  readfds?readfds->__fds_bits[0]:0, writefds?writefds->__fds_bits[0]:0,
+-	  exceptfds?exceptfds->__fds_bits[0]:0,
++	  (unsigned long)(readfds?readfds->__fds_bits[0]:0), (unsigned long)(writefds?writefds->__fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->__fds_bits[0]:0),
+ 	  timeout?"&":"NULL/", timeout?timeout->tv_sec:0,
+ 	  timeout?timeout->tv_usec:0, result);
+ #endif
+@@ -903,14 +903,14 @@
+ #if WITH_SYCLS
+ #if HAVE_FDS_BITS
+    Debug8("pselect(%d, &0x%lx, &0x%lx, &0x%lx, %s%lu."F_tv_nsec", "F_sigset")",
+-	  n, readfds?readfds->fds_bits[0]:0, writefds?writefds->fds_bits[0]:0,
+-	  exceptfds?exceptfds->fds_bits[0]:0,
++	  n, (unsigned long)(readfds?readfds->fds_bits[0]:0), (unsigned long)(writefds?writefds->fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->fds_bits[0]:0),
+ 	  timeout?"&":"NULL/", timeout?timeout->tv_sec:0,
+ 	  timeout?timeout->tv_nsec:0, *(T_sigset *)sigmask);
+ #else
+    Debug8("pselect(%d, &0x%lx, &0x%lx, &0x%lx, %s%lu.%06u)",
+-	  n, readfds?readfds->__fds_bits[0]:0, writefds?writefds->__fds_bits[0]:0,
+-	  exceptfds?exceptfds->__fds_bits[0]:0,
++	  n, (unsigned long)(readfds?readfds->__fds_bits[0]:0), (unsigned long)(writefds?writefds->__fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->__fds_bits[0]:0),
+ 	  timeout?"&":"NULL/", timeout?timeout->tv_sec:0,
+ 	  timeout?timeout->tv_nsec:0);
+ #endif
+@@ -921,13 +921,13 @@
+ #if WITH_SYCLS
+ #if HAVE_FDS_BITS
+    Debug5("pselect -> (, 0x%lx, 0x%lx, 0x%lx), "F_sigset", %d",
+-	  readfds?readfds->fds_bits[0]:0, writefds?writefds->fds_bits[0]:0,
+-	  exceptfds?exceptfds->fds_bits[0]:0, *(T_sigset *)sigmask,
++	  (unsigned long)(readfds?readfds->fds_bits[0]:0), (unsigned long)(writefds?writefds->fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->fds_bits[0]:0), *(T_sigset *)sigmask,
+ 	  result);
+ #else
+    Debug6("pselect -> (, 0x%lx, 0x%lx, 0x%lx), %d",
+-	  readfds?readfds->__fds_bits[0]:0, writefds?writefds->__fds_bits[0]:0,
+-	  exceptfds?exceptfds->__fds_bits[0]:0,
++	  (unsigned long)(readfds?readfds->__fds_bits[0]:0), (unsigned long)(writefds?writefds->__fds_bits[0]:0),
++	  (unsigned long)(exceptfds?exceptfds->__fds_bits[0]:0),
+ 	  result);
+ #endif
+ #endif /* WITH_SYCLS */
+--- a/xioinitialize.c
++++ b/xioinitialize.c
+@@ -50,7 +50,7 @@
+    {
+       union {
+ 	 struct termios termarg;
+-	 tcflag_t flags[4];
++	 tcflag_t flags[sizeof(struct termios)/sizeof(tcflag_t)];
+ #if HAVE_TERMIOS_ISPEED
+ 	 speed_t speeds[sizeof(struct termios)/sizeof(speed_t)];
+ #endif
+@@ -59,16 +59,16 @@
+       tdata.termarg.c_oflag = 0x23456789;
+       tdata.termarg.c_cflag = 0x3456789a;
+       tdata.termarg.c_lflag = 0x456789ab;
+-      assert(tdata.termarg.c_iflag == tdata.flags[0]);
+-      assert(tdata.termarg.c_oflag == tdata.flags[1]);
+-      assert(tdata.termarg.c_cflag == tdata.flags[2]);
+-      assert(tdata.termarg.c_lflag == tdata.flags[3]);
++      assert(tdata.termarg.c_iflag == tdata.flags[XIO_FLAGWORD(0)]);
++      assert(tdata.termarg.c_oflag == tdata.flags[XIO_FLAGWORD(1)]);
++      assert(tdata.termarg.c_cflag == tdata.flags[XIO_FLAGWORD(2)]);
++      assert(tdata.termarg.c_lflag == tdata.flags[XIO_FLAGWORD(3)]);
+    }
+ #endif
+ 
+    /* these dependencies required in applyopts() for OFUNC_FCNTL */
+-   assert(F_GETFD == F_SETFD-1);
+-   assert(F_GETFL == F_SETFL-1);
++   assert(F_GETFD == XIO_FCNTL_GET(F_SETFD));
++   assert(F_GETFL == XIO_FCNTL_GET(F_SETFL));
+ 
+    {
+       const char *default_ip;
+--- a/xioopts.c
++++ b/xioopts.c
+@@ -733,7 +733,9 @@
+ #if (WITH_IP4 || WITH_IP6) && HAVE_RESOLV_H
+ 	IF_RESOLVE("igntc",		&opt_res_igntc)
+ #endif /* HAVE_RESOLV_H */
++#ifdef IMAXBEL
+ 	IF_TERMIOS("imaxbel",	&opt_imaxbel)
++#endif
+ #if WITH_FS && defined(FS_IMMUTABLE_FL)
+ 	IF_ANY    ("immutable",	&opt_fs_immutable)
+ #endif
+@@ -990,7 +992,9 @@
+ #endif
+ 	IF_PTY    ("link",	&opt_symbolic_link)
+ 	IF_LISTEN ("listen-timeout",	&opt_accept_timeout)
++#ifdef VLNEXT
+ 	IF_TERMIOS("lnext",	&opt_vlnext)
++#endif
+ #if defined(F_SETLKW)
+ 	IF_ANY    ("lock",	&opt_f_setlkw_wr)	/* POSIX, first choice */
+ #elif defined(HAVE_FLOCK)
+@@ -1997,7 +2001,9 @@
+ 	IF_OPENSSL("verify",	&opt_openssl_verify)
+ 	IF_TERMIOS("vintr",	&opt_vintr)
+ 	IF_TERMIOS("vkill",	&opt_vkill)
++#ifdef VLNEXT
+ 	IF_TERMIOS("vlnext",	&opt_vlnext)
++#endif
+ 	IF_TERMIOS("vmin",	&opt_vmin)
+ 	IF_TERMIOS("vquit",	&opt_vquit)
+ #ifdef VREPRINT
+@@ -3540,7 +3546,7 @@
+ 
+ 	if (opt->desc->type == TYPE_BOOL) {
+ 	   /* Retrieve existing flag settings */
+-	   if ((flag = Fcntl(fd, opt->desc->major-1)) < 0) {
++	   if ((flag = Fcntl(fd, XIO_FCNTL_GET(opt->desc->major))) < 0) {
+ 		Error3("fcntl(%d, %ld): %s",
+ 		       fd, opt->desc->major, strerror(errno));
+ 		return -1;
+--- a/xio-termios.c
++++ b/xio-termios.c
+@@ -25,7 +25,9 @@
+ const struct optdesc opt_ignbrk  = { "ignbrk",  NULL, OPT_IGNBRK,  GROUP_TERMIOS, PH_FD, TYPE_BOOL, OFUNC_TERMIOS_FLAG, 0, IGNBRK };
+ const struct optdesc opt_igncr   = { "igncr",   NULL, OPT_IGNCR,   GROUP_TERMIOS, PH_FD, TYPE_BOOL, OFUNC_TERMIOS_FLAG, 0, IGNCR };
+ const struct optdesc opt_ignpar  = { "ignpar",  NULL, OPT_IGNPAR,  GROUP_TERMIOS, PH_FD, TYPE_BOOL, OFUNC_TERMIOS_FLAG, 0, IGNPAR };
++#ifdef IMAXBEL
+ const struct optdesc opt_imaxbel = { "imaxbel", NULL, OPT_IMAXBEL, GROUP_TERMIOS, PH_FD, TYPE_BOOL, OFUNC_TERMIOS_FLAG, 0, IMAXBEL };
++#endif
+ const struct optdesc opt_inlcr   = { "inlcr",   NULL, OPT_INLCR,   GROUP_TERMIOS, PH_FD, TYPE_BOOL, OFUNC_TERMIOS_FLAG, 0, INLCR };
+ const struct optdesc opt_inpck   = { "inpck",   NULL, OPT_INPCK,   GROUP_TERMIOS, PH_FD, TYPE_BOOL, OFUNC_TERMIOS_FLAG, 0, INPCK };
+ const struct optdesc opt_istrip  = { "istrip",  NULL, OPT_ISTRIP,  GROUP_TERMIOS, PH_FD, TYPE_BOOL, OFUNC_TERMIOS_FLAG, 0, ISTRIP };
+@@ -271,7 +273,9 @@
+ #ifdef VWERASE
+ const struct optdesc opt_vwerase  = { "vwerase","werase",OPT_VWERASE,  GROUP_TERMIOS, PH_FD, TYPE_BYTE, OFUNC_TERMIOS_CHAR, VWERASE };
+ #endif
++#ifdef VLNEXT
+ const struct optdesc opt_vlnext   = { "vlnext", "lnext", OPT_VLNEXT,   GROUP_TERMIOS, PH_FD, TYPE_BYTE, OFUNC_TERMIOS_CHAR, VLNEXT };
++#endif
+ const struct optdesc opt_veol2    = { "veol2",  "eol2",  OPT_VEOL2,    GROUP_TERMIOS, PH_FD, TYPE_BYTE, OFUNC_TERMIOS_CHAR, VEOL2 };
+ 
+ const struct optdesc opt_raw      = { "raw",    NULL,    OPT_RAW,      GROUP_TERMIOS, PH_FD, TYPE_CONST, OFUNC_TERMIOS_COMB };
+@@ -306,7 +310,7 @@
+ bool _xiotermios_doit = false;	/* _data has been retrieved and manipulated, set it later */
+ union {
+    struct termios termarg;
+-   tcflag_t flags[4];
++   tcflag_t flags[sizeof(struct termios)/sizeof(tcflag_t)];
+ } _xiotermios_data;
+ 
+ int xiotermios_setflag(
+@@ -323,7 +327,7 @@
+       }
+       _xiotermios_doit = true;
+    }
+-   _xiotermios_data.flags[word] |= mask;
++   _xiotermios_data.flags[XIO_FLAGWORD(word)] |= mask;
+    return 0;
+ }
+ 
+@@ -336,7 +340,7 @@
+       }
+       _xiotermios_doit = true;
+    }
+-   _xiotermios_data.flags[word] &= ~mask;
++   _xiotermios_data.flags[XIO_FLAGWORD(word)] &= ~mask;
+    return 0;
+ }
+ 
+@@ -349,8 +353,8 @@
+       }
+       _xiotermios_doit = true;
+    }
+-   _xiotermios_data.flags[word] &= ~mask;
+-   _xiotermios_data.flags[word] |= value;
++   _xiotermios_data.flags[XIO_FLAGWORD(word)] &= ~mask;
++   _xiotermios_data.flags[XIO_FLAGWORD(word)] |= value;
+    return 0;
+ }
+ 
+@@ -386,7 +390,7 @@
+ 		}
+ 		_xiotermios_doit = true;
+ 	}
+-	_xiotermios_data.flags[word] = val;
++	_xiotermios_data.flags[XIO_FLAGWORD(word)] = val;
+ 	return 0;
+ }
+ 
+@@ -439,6 +443,9 @@
+ #ifndef FFDLY
+ #  define FFDLY 0
+ #endif
++#ifndef IMAXBEL
++#  define IMAXBEL 0
++#endif
+ #ifndef IUCLC
+ #  define IUCLC 0
+ #endif
+--- a/xioread.c
++++ b/xioread.c
+@@ -82,7 +82,7 @@
+        } while (bytes < 0 && errno == EINTR);
+        if (bytes < 0) {
+ 	 _errno = errno;
+-	 if (_errno != EIO) {
++	 if (!XIO_PTY_EOF_ERRNO(_errno)) {
+ 	    Error4("read(%d, %p, "F_Zu"): %s", pipe->fd, buff, bufsiz, strerror(_errno));
+ 	    errno = _errno;
+ 	    return -1;
+--- a/xio-named.c
++++ b/xio-named.c
+@@ -199,6 +199,12 @@
+ 
+    retropt_modet(opts, OPT_PERM,      &mode);
+ 
++#ifdef __HAIKU__
++   /* Haiku refuses to open a terminal without O_NOCTTY unless the caller is a
++      session leader without a controlling terminal, where POSIX requires the
++      open to succeed and merely not acquire one. Harmless on other files. */
++   flags |= O_NOCTTY;
++#endif
+    do {
+       fd = Open(path, flags, mode);
+    } while (fd < 0 && errno == EINTR);
+--- a/xio-ip.c
++++ b/xio-ip.c
+@@ -468,6 +468,13 @@
+    Debug8("_xiogetaddrinfo(node=\"%s\", service=\"%s\", family=%d, socktype=%d, protocol=%d, ai_flags={0x%04x/0x%04x} }, res=%p",
+ 	  node?node:"NULL", service?service:"NULL", family, socktype, protocol,
+ 	  ai_flags?ai_flags[0]:0, ai_flags?ai_flags[1]:0, res);
++   if (node == NULL && service == NULL) {
++      /* Nothing to resolve; getaddrinfo() itself rejects this. Without the
++         check the (node|service) block below is skipped and *res is left
++         uninitialised, and the caller then walks it. */
++      Error("_xiogetaddrinfo(): neither node nor service");
++      return EAI_NONAME;
++   }
+    if (service && service[0]=='\0') {
+       Error("_xiogetaddrinfo(): empty port and service");
+       return EAI_NONAME;
+@@ -800,7 +807,7 @@
+ int xiogetaddrinfo(const char *node, const char *service,
+ 		   int family, int socktype, int protocol,
+ 		   struct addrinfo ***ai_sorted, const int ai_flags[2]) {
+-   struct addrinfo *res;
++   struct addrinfo *res = NULL;
+    struct addrinfo **_ai_sorted;
+    struct addrinfo *aip;
+    int ain;
+@@ -844,7 +851,7 @@
+ 
+ void xiofreeaddrinfo(struct addrinfo **ai_sorted) {
+    int ain;
+-   struct addrinfo *res;
++   struct addrinfo *res = NULL;
+ 
+    if (ai_sorted == NULL)
+       return;
+--- a/test.sh
++++ b/test.sh
+@@ -1,4 +1,4 @@
+-#! /usr/bin/env bash
++#! env bash
+ # source: test.sh
+ # Copyright Gerhard Rieger and contributors (see file CHANGES)
+ # Published under the GNU General Public License V.2, see file COPYING
+@@ -190,7 +190,7 @@
+     sleep 0.5 	# immediately after build the first runs are extremely fast
+     $SOCAT /dev/null /dev/null 	# populate caches
+     #MILLIs=$(bash -c "time for _ in {1..3}; do $SOCAT -d0 $opts /dev/null /dev/null; done" 2>&1 |grep ^real |sed 's/.*m\(.*\)s.*/\1/' |tr -d ,.)
+-    MILLIs=$(bash -c "time for _ in {1..3}; do $SOCAT -d0 $opts /dev/null EXEC:\"/usr/bin/env bash -c /bin/true\"; done" 2>&1 |grep ^real |sed 's/.*m\(.*\)s.*/\1/' |tr -d ,.)
++    MILLIs=$(bash -c "time for _ in {1..3}; do $SOCAT -d0 $opts /dev/null EXEC:\"env bash -c /bin/true\"; done" 2>&1 |grep ^real |sed 's/.*m\(.*\)s.*/\1/' |tr -d ,.)
+     while [ "${MILLIs:0:1}" = '0' ]; do MILLIs=${MILLIs##0}; done 	# strip leading '0' to avoid octal
+     [ -z "$MILLIs" ] && MILLIs=1
+     [ "$DEFS" ] && echo "MILLIs=\"$MILLIs\"" >&2
+@@ -302,6 +302,24 @@
+ fi
+ [ "$DEFS" ] && echo "NETSTAT=\"$(type netstat 2>/dev/null)\""
+ 
++if [ "$UNAME" = Haiku ]; then
++    # Haikus netstat always shows all sockets and knows no -a (nor -r, -w)
++    netstat () {
++	local a=
++	for o; do
++	    case "$o" in
++	    -a)   ;;
++	    -an)  a="$a -n" ;;
++	    -ant) a="$a -n -t" ;;
++	    -anu) a="$a -n -u" ;;
++	    -r|-rn|-w) ;;
++	    *)    a="$a $o" ;;
++	    esac
++	done
++	command netstat $a
++    }
++fi
++
+ # for some tests we need a network interface
+ if type ip >/dev/null 2>&1; then
+     INTERFACE=$(ip r get 9.9.9.9 |grep ' dev ' |head -n 1 |sed "s/.*dev[[:space:]][[:space:]]*\([^[:space:]][^[:space:]]*\).*/\1/")
+@@ -392,7 +410,7 @@
+ }
+ 
+ cat >relsleep <<-'EOF'
+-#! /usr/bin/env bash
++#! env bash
+     n="$1"
+     N=$((n*MICROS))
+     case "$N" in
+@@ -484,6 +502,7 @@
+ SunOS) IFCONFIG=/sbin/ifconfig ;;
+ Darwin)IFCONFIG=/sbin/ifconfig ;;
+ DragonFly) IFCONFIG=/sbin/ifconfig ;;
++Haiku) IFCONFIG=/bin/ifconfig ;;
+ *)     IFCONFIG=/sbin/ifconfig ;;
+ esac
+ fi
+@@ -1060,6 +1079,7 @@
+     SunOS) l=$($IFCONFIG -a |grep 'inet ') ;;
+     Darwin)l=$($IFCONFIG lo0 |$GREP_F 'inet 127.0.0.1 ') ;;
+     DragonFly)l=$($IFCONFIG -a |$GREP_F 'inet 127.0.0.1 ');;
++    Haiku) l=$($IFCONFIG loop |$GREP_F 'inet addr: 127.0.0.1') ;;
+     CYGWIN*) l=$(ipconfig |grep IPv4);;
+     *)     l=$($IFCONFIG -a |grep ' ::1[^:0-9A-Fa-f]') ;;
+     esac
+@@ -1097,6 +1117,7 @@
+     OSF1)  l=$($IFCONFIG -a |grep ' inet6 ') ;;
+     SunOS) l=$($IFCONFIG -a |grep 'inet6 ') ;;
+     Darwin)l=$($IFCONFIG lo0 |grep 'inet6 ::1 ') ;;
++    Haiku) l=$($IFCONFIG loop |$GREP_F 'inet6 addr: ::1') ;;
+     CYGWIN*) l=$(ipconfig |grep IPv6);;
+     *)     l=$($IFCONFIG -a |grep ' ::1[^:0-9A-Fa-f]') ;;
+     esac
+@@ -4633,7 +4654,7 @@
+     da="test$N $(date) $RANDOM"; da="$da$($ECHO '\r')"
+     newport tcp4 	# provide free port number in $PORT
+     #CMD0="$TRACE $SOCAT tcp4-l:$PORT,crlf SYSTEM:\"read; read; $ECHO \\\"HTTP/1.0 200 OK\n\\\"; cat\""
+-    CMD0="$TRACE $SOCAT $opts TCP4-L:$PORT,$REUSEADDR,crlf EXEC:\"/usr/bin/env bash proxyecho.sh\""
++    CMD0="$TRACE $SOCAT $opts TCP4-L:$PORT,$REUSEADDR,crlf EXEC:\"env bash proxyecho.sh\""
+     CMD1="$TRACE $SOCAT $opts - PROXY:$LOCALHOST:127.0.0.1:1000,pf=ip4,proxyport=$PORT"
+     printf "test $F_n $TEST... " $N
+     eval "$CMD0 2>\"${te}0\" &"
+@@ -4690,7 +4711,7 @@
+     da="test$N $(date) $RANDOM"; da="$da$($ECHO '\r')"
+     newport tcp6 	# provide free port number in $PORT
+     #CMD0="$TRACE $SOCAT $opts TCP6-L:$PORT,crlf SYSTEM:\"read; read; $ECHO \\\"HTTP/1.0 200 OK\n\\\"; cat\""
+-    CMD0="$TRACE $SOCAT $opts TCP6-L:$PORT,$REUSEADDR,crlf EXEC:\"/usr/bin/env bash proxyecho.sh\""
++    CMD0="$TRACE $SOCAT $opts TCP6-L:$PORT,$REUSEADDR,crlf EXEC:\"env bash proxyecho.sh\""
+     CMD1="$TRACE $SOCAT $opts - PROXY:$LOCALHOST6:127.0.0.1:1000,proxyport=$PORT"
+     printf "test $F_n $TEST... " $N
+     eval "$CMD0 2>\"${te}0\" &"
+@@ -4932,7 +4953,7 @@
+ da="test$N $(date) $RANDOM"; da="$da$($ECHO '\r')"
+ newport tcp4 	# provide free port number in $PORT
+ #CMD2="$TRACE $SOCAT $opts TCP-L:$PORT,crlf SYSTEM:\"read; read; $ECHO \\\"HTTP/1.0 200 OK\n\\\"; cat\""
+-CMD0="$TRACE $SOCAT $opts TCP4-L:$PORT,reuseaddr,crlf EXEC:\"/usr/bin/env bash proxyecho.sh -w 2\""
++CMD0="$TRACE $SOCAT $opts TCP4-L:$PORT,reuseaddr,crlf EXEC:\"env bash proxyecho.sh -w 2\""
+ CMD1="$TRACE $SOCAT $opts - PROXY:$LOCALHOST:127.0.0.1:1000,pf=ip4,proxyport=$PORT"
+ printf "test $F_n $TEST... " $N
+ eval "$CMD0 2>\"${te}1\" &"
+@@ -6503,10 +6524,10 @@
+ $PRINTF "test $F_n $TEST... " $N
+ (sleep 1; kill -"$SIG" "$(cat "$tpp")") &
+ # a simple "system:echo $PPID..." does not work on NetBSD, OpenBSD
+-#$TRACE $SOCAT $opts echo SYSTEM:'exec /usr/bin/env bash -c "echo \$PPID '">$tpp"'; echo \$$ '">$tp; read x\"",nofork 2>"$te"; stat=$?
++#$TRACE $SOCAT $opts echo SYSTEM:'exec env bash -c "echo \$PPID '">$tpp"'; echo \$$ '">$tp; read x\"",nofork 2>"$te"; stat=$?
+ tsh="$td/test$N.sh"
+ cat <<EOF >"$tsh"
+-#! /usr/bin/env bash
++#! env bash
+ echo \$PPID >"$tpp"
+ echo \$\$ >"$tp"
+ read x
+@@ -11896,7 +11917,7 @@
+ da="test$N $(date) $RANDOM"
+ RLIMIT_NOFILE="$(ulimit -n)"
+ #if ! [[ "$RLIMIT_NOFILE" =~ ^[0-9][0-9]*$ ]]; then
+-if ! re_match "$RLIMIT_NOFILE" '^[0-9][0-9]*$'; then
++if ! re_match "$RLIMIT_NOFILE" '^[0-9][0-9]*$' || { [ "$RLIMIT_NOFILE" -gt 1024 ] && ! ulimit -n 1024 2>/dev/null; }; then
+     $PRINTF "${YELLOW}cannot determine ulimit -n${NORMAL}"
+ else
+ if [ $RLIMIT_NOFILE -gt 1024 ]; then
+@@ -15732,7 +15753,7 @@
+ te="$td/test$N.stderr"
+ tdiff="$td/test$N.diff"
+ da="test$N $(date) $RANDOM"; da="$da$($ECHO '\r')"
+-CMD0="$TRACE $SOCAT $opts TCP4-L:$PORT,reuseaddr,crlf EXEC:\"/usr/bin/env bash proxyecho.sh -V 1.1\""
++CMD0="$TRACE $SOCAT $opts TCP4-L:$PORT,reuseaddr,crlf EXEC:\"env bash proxyecho.sh -V 1.1\""
+ CMD1="$TRACE $SOCAT $opts - PROXY:$LOCALHOST:127.0.0.1:1000,pf=ip4,proxyport=$PORT,http-version=1.1"
+ printf "test $F_n $TEST... " $N
+ eval "$CMD0 2>\"${te}1\" &"
+@@ -20185,14 +20206,14 @@
+ eval "timestamp () { $TIMESTAMP_SH }"
+ # Use it in script
+ cat >timestamp <<__EOF__
+-#! /usr/bin/env bash
++#! env bash
+ $TIMESTAMP_SH
+ __EOF__
+ chmod a+x timestamp
+ 
+ # Script for reading from a file system based queue
+ cat >./queue.sh <<'__EOF__'
+-#! /usr/bin/env bash
++#! env bash
+ [ "$TDEBUG" ] && echo "$(timestamp) queue.sh[$$] $@" >&2
+ d="$1"
+ t="$2"
+@@ -21167,7 +21188,7 @@
+     tdiff="$td/test$N.diff"
+     tsh="$BINDIR/test$N.sh"
+     cat >"$tsh" <<__EOF__
+-#! /usr/bin/env bash
++#! env bash
+ $ECHO -n "\\x05\\x00"
+ relsleep 1
+ $ECHO -n "\\x05\\x00\\x00\\x03\\xfdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
