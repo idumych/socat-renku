@@ -17,6 +17,11 @@ forwarder, and as a protocol-level debugging tool.
 > The release also carries the upstream tarball and the patch the binaries were
 > built from, and `SHA256SUMS`. See [Status](#status) for what is tested and
 > what does not work.
+>
+> The recipe is submitted to RenkuOSPorts as
+> [PR #71](https://github.com/RenkuOS/RenkuOSPorts/pull/71). If it is merged,
+> socat arrives through `pkgman install socat` on Renku and these downloads
+> stop being necessary.
 
 ## Where it comes from
 
@@ -157,7 +162,9 @@ installed:
 
 `net-misc/socat/` is a haikuporter recipe with the same patch, submitted to
 RenkuOSPorts as [PR #71](https://github.com/RenkuOS/RenkuOSPorts/pull/71).
-With a ports tree configured, `haikuporter socat` builds it. `tools/build-arm64.sh` is the script that does the whole arm64 build inside
+With a ports tree configured, `haikuporter socat` builds it.
+
+`tools/build-arm64.sh` is the script that does the whole arm64 build inside
 the VM: it fetches the tarball and the patch over the guest's network, builds,
 smoke-tests, packages, installs the result and sends the `.hpkg` back.
 `tools/mbr.py` writes the nightly's partition layout into a disk image, which
